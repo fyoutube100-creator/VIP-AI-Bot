@@ -19,7 +19,7 @@ VIP_USERS = {
     "fx_sniper": "sniper@123", "vip2": "pass2vip", "bull_master": "bullrun99",
     "bear_hunter": "hunter2026", "smart_money": "smc2026", "profit_maker": "profit#100",
     "signal_boss": "boss@2026", "alpha_trader": "alpha!fx", "pip_catcher": "catch100",
-    "whale_alert": "whale999", "free2": "free2", "free": "free",
+    "whale_alert": "whale999", "Jahidul Islam": "@Jahid1234#", "free": "free",
     "free1": "free1"
 }
 
