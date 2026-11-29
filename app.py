@@ -73,7 +73,7 @@ def get_bd_time(): return datetime.utcnow() + timedelta(hours=6)
 
 def send_telegram_alert(msg):
     botToken = os.environ.get('TELEGRAM_BOT_TOKEN')
-    chatId = "7204862590"
+    chatId = "6196972235"
     if botToken:
         try:
             url = f"https://api.telegram.org/bot{botToken}/sendMessage"
@@ -141,7 +141,7 @@ def telegram_polling():
                 chat_id = str(message.get('chat', {}).get('id', ''))
                 text = message.get('text', '')
                 
-                if chat_id == "7204862590":
+                if chat_id == "6196972235":
                     if text.startswith('/set '):
                         parts = text.split()
                         if len(parts) >= 4:
