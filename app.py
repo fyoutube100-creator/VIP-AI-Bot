@@ -13,6 +13,8 @@ import threading
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
+ADMIN_CHAT_ID = "6196972235"
+
 VIP_USERS = {
     "admin": "12345", "Fahim": "fahim", "vip1": "blackshoter", "boss": "gold99",
     "FARHAD": "Fm889896@", "trader_pro": "pro2026", "gold_king": "kingXAU",
@@ -20,7 +22,7 @@ VIP_USERS = {
     "bear_hunter": "hunter2026", "smart_money": "smc2026", "profit_maker": "profit#100",
     "signal_boss": "boss@2026", "alpha_trader": "alpha!fx", "pip_catcher": "catch100",
     "whale_alert": "whale999", "Jahidul_Islam": "@Jahid1234#", "free": "free",
-    "free1": "free1"
+    "free1": "free1
 }
 
 # 🚀 FIREBASE CLOUD DATABASE SETUP (Permanent Storage)
@@ -45,7 +47,6 @@ def save_firebase(node, data):
         urllib.request.urlopen(req, timeout=10)
     except Exception as e: print(f"Firebase Save Error ({node}):", e)
 
-# 🔄 Replacements for local JSON files with Firebase
 def load_users_data(): return load_firebase('users_data', {})
 def save_users_data(data): save_firebase('users_data', data)
 def load_devices(): return load_firebase('devices', {})
@@ -56,7 +57,6 @@ def load_state():
     if "trade_history" not in data: data["trade_history"] = []
     return data
 def save_state(state): save_firebase('state', state)
-# --------------------------------------------------------
 
 # 🚀 Lazy Load TradingView API
 tv_instance = None
@@ -67,18 +67,25 @@ def get_tv():
         except Exception as e: print("TradingView Init Error:", e)
     return tv_instance
 
-market_cache = {"time": 0, "spot": None, "eu": None}
+# Smart Cache (M5/M1: 60s, H1: 30 mins to prevent rate limits)
+market_cache = {
+    "time_m5": 0, "spot_m5": None, "eu_m1": None,
+    "time_h1": 0, "spot_h1": None
+}
 
 def get_bd_time(): return datetime.utcnow() + timedelta(hours=6)
 
 def send_telegram_alert(msg):
     botToken = os.environ.get('TELEGRAM_BOT_TOKEN')
-    chatId = "6196972235"
     if botToken:
         try:
             url = f"https://api.telegram.org/bot{botToken}/sendMessage"
-            req = urllib.request.Request(url, data=json.dumps({'chat_id': chatId, 'text': msg, 'parse_mode': 'Markdown'}).encode('utf-8'), headers={'Content-Type': 'application/json'})
-            urllib.request.urlopen(req)
+            req = urllib.request.Request(
+                url,
+                data=json.dumps({'chat_id': ADMIN_CHAT_ID, 'text': msg, 'parse_mode': 'Markdown'}).encode('utf-8'),
+                headers={'Content-Type': 'application/json'}
+            )
+            urllib.request.urlopen(req, timeout=10)
         except Exception as e: pass
 
 def hourly_profit_updater():
@@ -141,15 +148,18 @@ def telegram_polling():
                 chat_id = str(message.get('chat', {}).get('id', ''))
                 text = message.get('text', '')
                 
-                if chat_id == "6196972235":
+                if chat_id == ADMIN_CHAT_ID:
                     if text.startswith('/set '):
                         parts = text.split()
                         if len(parts) >= 4:
-                            _, username, field, value = parts[0], parts[1], parts[2].lower(), " ".join(parts[3:])
+                            username = " ".join(parts[1:-2])
+                            field = parts[-2].lower()
+                            value = parts[-1]
                             valid_fields = ['balance', 'deposit', 'profit', 'total_profit', 'withdraw']
                             if field in valid_fields:
                                 users = load_users_data()
-                                if username not in users: users[username] = {"balance": "0.00", "deposit": "0.00", "profit": "0.00", "total_profit": "0.00", "withdraw": "0.00"}
+                                if username not in users:
+                                    users[username] = {"balance": "0.00", "deposit": "0.00", "profit": "0.00", "total_profit": "0.00", "withdraw": "0.00"}
                                 
                                 if field == 'deposit':
                                     try:
@@ -161,12 +171,14 @@ def telegram_polling():
                                         users[username]['last_tick_hour'] = ""
                                         save_users_data(users)
                                         send_telegram_alert(f"🤖 *AI System Ready!*\n👤 *User:* `{username}`\n📥 *Deposit:* ${dep_amount:.2f}\n⏳ *Profit will drip 5% per hour!*")
-                                    except ValueError: send_telegram_alert("❌ *Error:* Deposit amount must be a number!")
+                                    except ValueError:
+                                        send_telegram_alert("❌ *Error:* Deposit amount must be a number!")
                                 else:
                                     users[username][field] = value
                                     save_users_data(users)
                                     send_telegram_alert(f"✅ *Data Updated!*\n👤 *User:* `{username}`\n📝 *Field:* {field}\n💰 *New Value:* ${value}")
-                            else: send_telegram_alert(f"❌ *Invalid Field!*\nUse: `balance`, `deposit`, `profit`, `total_profit`, `withdraw`")
+                            else:
+                                send_telegram_alert(f"❌ *Invalid Field!*\nUse: `balance`, `deposit`, `profit`, `total_profit`, `withdraw`")
                     
                     elif text == '/users':
                         devices = load_devices()
@@ -176,14 +188,16 @@ def telegram_polling():
                         
                         if active_users:
                             msg = "🟢 *Active Logged-in Users:*\n\n"
-                            for i, u in enumerate(active_users, 1): msg += f"{i}. 👤 `{u}`  ➔  🔑 `{VIP_USERS.get(u, 'Removed from code')}`\n"
+                            for i, u in enumerate(active_users, 1):
+                                msg += f"{i}. 👤 `{u}`  ➔  🔑 `{VIP_USERS.get(u, 'Removed from code')}`\n"
                             send_telegram_alert(msg)
-                        else: send_telegram_alert("🔴 *No active users found.*")
+                        else:
+                            send_telegram_alert("🔴 *No active users found.*")
 
                     elif text.startswith('/logout '):
                         parts = text.split()
                         if len(parts) >= 2:
-                            target = parts[1]
+                            target = " ".join(parts[1:])
                             devices = load_devices()
                             updated = False
                             for d_id in list(devices.keys()):
@@ -192,7 +206,8 @@ def telegram_polling():
                             if updated:
                                 save_devices(devices)
                                 send_telegram_alert(f"✅ *Success!*\nUser `{target}` has been forcibly logged out.")
-                            else: send_telegram_alert(f"❌ User `{target}` is not currently logged in.")
+                            else:
+                                send_telegram_alert(f"❌ User `{target}` is not currently logged in.")
         except Exception as e: pass
         time.sleep(3)
 
@@ -222,11 +237,8 @@ def login_api():
         if device_id not in devices or devices[device_id]['status'] != 'pending':
             devices[device_id] = {'username': username, 'device_name': device_name, 'status': 'pending', 'time': get_bd_time().strftime("%Y-%m-%d %I:%M %p")}
             save_devices(devices)
-            botToken = os.environ.get('TELEGRAM_BOT_TOKEN')
-            if botToken:
-                msg = f"🚨 *New Device Login Attempt!*\n\n👤 *User:* `{username}`\n📱 *Device:* `{device_name}`\n\n✅ *Approve below:*\n[👉 APPROVE DEVICE NOW](https://vip-ai-bot.onrender.com/api/approve/{device_id})"
-                try: urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{botToken}/sendMessage", data=json.dumps({'chat_id': "6196972235", 'text': msg, 'parse_mode': 'Markdown'}).encode('utf-8'), headers={'Content-Type': 'application/json'}))
-                except: pass
+            msg = f"🚨 *New Device Login Attempt!*\n\n👤 *User:* `{username}`\n📱 *Device:* `{device_name}`\n\n✅ *Approve below:*\n[👉 APPROVE DEVICE NOW](https://vip-ai-bot.onrender.com/api/approve/{device_id})"
+            send_telegram_alert(msg)
         return jsonify({"status": "pending", "message": "আপনার ডিভাইসটি এডমিনের এপ্রুভালের জন্য অপেক্ষমান রয়েছে।"})
     return jsonify({"status": "error", "message": "ভুল আইডি বা পাসওয়ার্ড!"})
 
@@ -295,22 +307,43 @@ def get_user_data():
 
 def fetch_tradingview_data():
     global market_cache
-    if time.time() - market_cache["time"] < 60 and market_cache["spot"] is not None: return market_cache["spot"], market_cache["eu"]
-    try:
-        t = get_tv()
-        if t:
-            spot = t.get_hist(symbol='XAUUSD', exchange='OANDA', interval=Interval.in_1_minute, n_bars=250)
-            eu = t.get_hist(symbol='EURUSD', exchange='OANDA', interval=Interval.in_1_minute, n_bars=100)
-            market_cache.update({"time": time.time(), "spot": spot, "eu": eu})
-            return spot, eu
-        return None, None
-    except: return market_cache["spot"], market_cache["eu"]
+    now_ts = time.time()
+    t = get_tv()
+    if not t:
+        return market_cache["spot_m5"], market_cache["spot_h1"], market_cache["eu_m1"]
+
+    # Fetch H1 every 30 minutes (1800s) for Macro Trend
+    if now_ts - market_cache["time_h1"] >= 1800 or market_cache["spot_h1"] is None:
+        try:
+            spot_h1 = t.get_hist(symbol='XAUUSD', exchange='OANDA', interval=Interval.in_1_hour, n_bars=220)
+            if spot_h1 is not None and not spot_h1.empty:
+                market_cache["spot_h1"] = spot_h1
+                market_cache["time_h1"] = now_ts
+        except: pass
+
+    # Fetch M5 (Gold) & M1 (EURUSD) every 60 seconds
+    if now_ts - market_cache["time_m5"] >= 60 or market_cache["spot_m5"] is None:
+        try:
+            spot_m5 = t.get_hist(symbol='XAUUSD', exchange='OANDA', interval=Interval.in_5_minute, n_bars=220)
+            eu_m1 = t.get_hist(symbol='EURUSD', exchange='OANDA', interval=Interval.in_1_minute, n_bars=100)
+            if spot_m5 is not None and not spot_m5.empty:
+                market_cache["spot_m5"] = spot_m5
+            if eu_m1 is not None and not eu_m1.empty:
+                market_cache["eu_m1"] = eu_m1
+            market_cache["time_m5"] = now_ts
+        except: pass
+
+    return market_cache["spot_m5"], market_cache["spot_h1"], market_cache["eu_m1"]
 
 def analyze_market():
     state = load_state()
-    active_trade_forex, active_trade_binary, trade_history = state.get("active_trade_forex"), state.get("active_trade_binary"), state.get("trade_history", [])
-    forex_signal = {"asset": "GOLD (XAUUSD)", "type": "FOREX", "action": "WAIT ⏳", "entry": "--", "tp1": "--", "tp2": "--", "sl": "--", "status": "Analyzing...", "message": "উপযুক্ত এন্ট্রির জন্য অপেক্ষা করছে..."}
+    active_trade_forex = state.get("active_trade_forex")
+    active_trade_binary = state.get("active_trade_binary")
+    trade_history = state.get("trade_history", [])
+
+    forex_signal = {"asset": "GOLD (XAUUSD)", "type": "FOREX", "action": "WAIT ⏳", "entry": "--", "tp1": "--", "tp2": "--", "sl": "--", "status": "Analyzing...", "message": "সঠিক ট্রেন্ড ও কনফার্মেশনের জন্য অপেক্ষা করছে..."}
     binary_signal = {"asset": "EUR/USD", "type": "BINARY", "action": "WAIT ⏳", "timeframe": "-- : --", "status": "Analyzing...", "message": "মার্কেট স্ক্যান করা হচ্ছে..."}
+
     bd_now = get_bd_time()
     if bd_now.weekday() >= 5: 
         forex_signal.update({"action": "WEEKEND ⏸️", "status": "Market Offline", "message": "আজ উইকেন্ড! মার্কেট বন্ধ।"})
@@ -318,42 +351,116 @@ def analyze_market():
         return jsonify({"forex": forex_signal, "binary": binary_signal, "history": trade_history[:10]})
 
     try:
-        spot_data, eu_data = fetch_tradingview_data()
+        spot_m5, spot_h1, eu_data = fetch_tradingview_data()
         forex_closed_now = False 
-        if spot_data is not None and not spot_data.empty and len(spot_data) >= 200:
-            spot_data['EMA_20'] = ta.trend.ema_indicator(spot_data['close'].squeeze(), window=20); spot_data['EMA_50'] = ta.trend.ema_indicator(spot_data['close'].squeeze(), window=50); spot_data['EMA_200'] = ta.trend.ema_indicator(spot_data['close'].squeeze(), window=200); spot_data['RSI'] = ta.momentum.rsi(spot_data['close'].squeeze(), window=14)
-            close = float(spot_data.iloc[-1]['close'])
-            rsi, ema20, ema50, ema200 = float(spot_data.iloc[-1]['RSI']), float(spot_data.iloc[-1]['EMA_20']), float(spot_data.iloc[-1]['EMA_50']), float(spot_data.iloc[-1]['EMA_200'])
-            
+
+        # ================= FOREX: GOLD (XAUUSD) H1 + M5 ENGINE =================
+        if spot_m5 is not None and not spot_m5.empty and len(spot_m5) >= 200:
+            df = spot_m5.copy()
+            close_s = df['close'].squeeze()
+            high_s = df['high'].squeeze()
+            low_s = df['low'].squeeze()
+
+            df['EMA_20'] = ta.trend.ema_indicator(close_s, window=20)
+            df['EMA_50'] = ta.trend.ema_indicator(close_s, window=50)
+            df['EMA_200'] = ta.trend.ema_indicator(close_s, window=200)
+            df['RSI'] = ta.momentum.rsi(close_s, window=14)
+            df['ADX'] = ta.trend.adx(high_s, low_s, close_s, window=14)
+            df['ATR'] = ta.volatility.average_true_range(high_s, low_s, close_s, window=14)
+
+            live_price = float(df.iloc[-1]['close'])
+
+            # Check Active Trade Result on Live Price
             if active_trade_forex:
                 if active_trade_forex['action'] == 'BUY 🟢':
-                    if close >= active_trade_forex['tp1_val']: 
-                        active_trade_forex['result'] = 'WIN ✅'; send_telegram_alert(f"✅ *FOREX RESULT: WIN*\n📈 *Asset:* GOLD\n🎯 *Action:* BUY")
+                    if live_price >= active_trade_forex['tp1_val']: 
+                        active_trade_forex['result'] = 'WIN ✅'
+                        send_telegram_alert(f"✅ *FOREX RESULT: WIN*\n📈 *Asset:* GOLD\n🎯 *Action:* BUY")
                         trade_history.insert(0, active_trade_forex); active_trade_forex = None; forex_closed_now = True
-                    elif close <= active_trade_forex['sl_val']: 
-                        active_trade_forex['result'] = 'LOSS ❌'; send_telegram_alert(f"❌ *FOREX RESULT: LOSS*\n📈 *Asset:* GOLD\n🎯 *Action:* BUY")
+                    elif live_price <= active_trade_forex['sl_val']: 
+                        active_trade_forex['result'] = 'LOSS ❌'
+                        send_telegram_alert(f"❌ *FOREX RESULT: LOSS*\n📈 *Asset:* GOLD\n🎯 *Action:* BUY")
                         trade_history.insert(0, active_trade_forex); active_trade_forex = None; forex_closed_now = True
                 elif active_trade_forex['action'] == 'SELL 🔴':
-                    if close <= active_trade_forex['tp1_val']: 
-                        active_trade_forex['result'] = 'WIN ✅'; send_telegram_alert(f"✅ *FOREX RESULT: WIN*\n📈 *Asset:* GOLD\n🎯 *Action:* SELL")
+                    if live_price <= active_trade_forex['tp1_val']: 
+                        active_trade_forex['result'] = 'WIN ✅'
+                        send_telegram_alert(f"✅ *FOREX RESULT: WIN*\n📈 *Asset:* GOLD\n🎯 *Action:* SELL")
                         trade_history.insert(0, active_trade_forex); active_trade_forex = None; forex_closed_now = True
-                    elif close >= active_trade_forex['sl_val']: 
-                        active_trade_forex['result'] = 'LOSS ❌'; send_telegram_alert(f"❌ *FOREX RESULT: LOSS*\n📈 *Asset:* GOLD\n🎯 *Action:* SELL")
+                    elif live_price >= active_trade_forex['sl_val']: 
+                        active_trade_forex['result'] = 'LOSS ❌'
+                        send_telegram_alert(f"❌ *FOREX RESULT: LOSS*\n📈 *Asset:* GOLD\n🎯 *Action:* SELL")
                         trade_history.insert(0, active_trade_forex); active_trade_forex = None; forex_closed_now = True
 
+            # New Signal Check using Closed Candle (iloc[-2]) + H1 Macro Trend + Dynamic ADX
             if active_trade_forex is None and not forex_closed_now:
-                pip_55, pip_80 = 5.5, 8.0
-                if close > ema20 and ema20 > ema50 and ema50 > ema200 and 55 < rsi < 75:
-                    active_trade_forex = {"time": bd_now.strftime("%I:%M %p"), "asset": "GOLD (XAUUSD)", "type": "FOREX", "action": "BUY 🟢", "entry": close, "tp1_val": close + pip_55, "tp2_val": close + pip_80, "sl_val": close - pip_55, "result": "Running ⏳"}
-                    send_telegram_alert(f"🚨 *NEW FOREX SIGNAL*\n📈 *Asset:* GOLD\n🟢 *Action:* BUY\n🎯 *Entry:* {close:.2f}")
-                elif close < ema20 and ema20 < ema50 and ema50 < ema200 and 25 < rsi < 45:
-                    active_trade_forex = {"time": bd_now.strftime("%I:%M %p"), "asset": "GOLD (XAUUSD)", "type": "FOREX", "action": "SELL 🔴", "entry": close, "tp1_val": close - pip_55, "tp2_val": close - pip_80, "sl_val": close + pip_55, "result": "Running ⏳"}
-                    send_telegram_alert(f"🚨 *NEW FOREX SIGNAL*\n📈 *Asset:* GOLD\n🔴 *Action:* SELL\n🎯 *Entry:* {close:.2f}")
+                # 1. H1 Macro Trend Filter
+                h1_trend = "NEUTRAL"
+                if spot_h1 is not None and not spot_h1.empty and len(spot_h1) >= 200:
+                    h1_close_s = spot_h1['close'].squeeze()
+                    h1_ema50 = float(ta.trend.ema_indicator(h1_close_s, window=50).iloc[-1])
+                    h1_ema200 = float(ta.trend.ema_indicator(h1_close_s, window=200).iloc[-1])
+                    h1_price = float(h1_close_s.iloc[-1])
+                    if h1_price > h1_ema50 and h1_ema50 > h1_ema200:
+                        h1_trend = "UP"
+                    elif h1_price < h1_ema50 and h1_ema50 < h1_ema200:
+                        h1_trend = "DOWN"
 
-            if active_trade_forex: forex_signal.update({"action": active_trade_forex['action'], "entry": f"{active_trade_forex['entry']:.2f}", "tp1": f"{active_trade_forex['tp1_val']:.2f}", "tp2": f"{active_trade_forex['tp2_val']:.2f}", "sl": f"{active_trade_forex['sl_val']:.2f}", "status": "Running...", "message": "AI Confirmed: Trade is Currently Running."})
-        
+                # 2. Closed M5 Candle Confirmation (iloc[-2])
+                c = df.iloc[-2]
+                c_close = float(c['close'])
+                c_open = float(c['open'])
+                ema20, ema50, ema200 = float(c['EMA_20']), float(c['EMA_50']), float(c['EMA_200'])
+                rsi, adx, atr = float(c['RSI']), float(c['ADX']), float(c['ATR'])
+
+                # 3. 24-Hour Smart Session ADX Threshold
+                # London/NY (13:00 - 23:30 BD): ADX > 22 | Asian/Off-peak: ADX > 28
+                bd_hour_float = bd_now.hour + (bd_now.minute / 60.0)
+                min_adx = 22.0 if (13.0 <= bd_hour_float <= 23.5) else 28.0
+
+                # 4. Dynamic ATR TP/SL (Clamped to realistic Gold M5 range)
+                sl_dist = round(max(3.0, min(atr * 1.5, 6.0)), 2)
+                tp1_dist = round(max(3.0, min(atr * 1.5, 6.0)), 2)
+                tp2_dist = round(max(4.5, min(atr * 2.5, 9.0)), 2)
+
+                if adx >= min_adx:
+                    # Strong Bullish Confirmation
+                    if (h1_trend == "UP" and c_close > c_open and
+                        c_close > ema20 and ema20 > ema50 and ema50 > ema200 and
+                        52 < rsi < 68):
+                        active_trade_forex = {
+                            "time": bd_now.strftime("%I:%M %p"), "asset": "GOLD (XAUUSD)", "type": "FOREX",
+                            "action": "BUY 🟢", "entry": live_price,
+                            "tp1_val": live_price + tp1_dist, "tp2_val": live_price + tp2_dist, "sl_val": live_price - sl_dist,
+                            "result": "Running ⏳"
+                        }
+                        send_telegram_alert(f"🚨 *NEW FOREX SIGNAL (M5+H1)*\n📈 *Asset:* GOLD\n🟢 *Action:* BUY\n🎯 *Entry:* {live_price:.2f}\n✅ *TP1:* {live_price + tp1_dist:.2f}\n🛑 *SL:* {live_price - sl_dist:.2f}")
+
+                    # Strong Bearish Confirmation
+                    elif (h1_trend == "DOWN" and c_close < c_open and
+                          c_close < ema20 and ema20 < ema50 and ema50 < ema200 and
+                          32 < rsi < 48):
+                        active_trade_forex = {
+                            "time": bd_now.strftime("%I:%M %p"), "asset": "GOLD (XAUUSD)", "type": "FOREX",
+                            "action": "SELL 🔴", "entry": live_price,
+                            "tp1_val": live_price - tp1_dist, "tp2_val": live_price - tp2_dist, "sl_val": live_price + sl_dist,
+                            "result": "Running ⏳"
+                        }
+                        send_telegram_alert(f"🚨 *NEW FOREX SIGNAL (M5+H1)*\n📈 *Asset:* GOLD\n🔴 *Action:* SELL\n🎯 *Entry:* {live_price:.2f}\n✅ *TP1:* {live_price - tp1_dist:.2f}\n🛑 *SL:* {live_price + sl_dist:.2f}")
+
+            if active_trade_forex:
+                forex_signal.update({
+                    "action": active_trade_forex['action'],
+                    "entry": f"{active_trade_forex['entry']:.2f}",
+                    "tp1": f"{active_trade_forex['tp1_val']:.2f}",
+                    "tp2": f"{active_trade_forex['tp2_val']:.2f}",
+                    "sl": f"{active_trade_forex['sl_val']:.2f}",
+                    "status": "Running...",
+                    "message": "AI Confirmed (H1+M5): Trade is Currently Running."
+                })
+
+        # ================= BINARY: EUR/USD ENGINE =================
         binary_closed_now = False 
-        if eu_data is not None and not eu_data.empty and len(eu_data) >= 20:
+        if eu_data is not None and not eu_data.empty and len(eu_data) >= 25:
             if active_trade_binary:
                 try:
                     entry_dt = datetime.strptime(active_trade_binary['entry_time_full'], "%Y-%m-%d %H:%M:%S")
@@ -374,19 +481,37 @@ def analyze_market():
                 except Exception as e: active_trade_binary = None
                     
             if active_trade_binary is None and not binary_closed_now:
-                eu_data['RSI'] = ta.momentum.rsi(eu_data['close'].squeeze(), window=14)
-                indicator_bb = ta.volatility.BollingerBands(close=eu_data['close'].squeeze(), window=20, window_dev=2)
-                eu_data['BB_lower'] = indicator_bb.bollinger_lband(); eu_data['BB_upper'] = indicator_bb.bollinger_hband()
-                eu_close, eu_rsi, bb_low, bb_up = float(eu_data.iloc[-1]['close']), float(eu_data.iloc[-1]['RSI']), float(eu_data.iloc[-1]['BB_lower']), float(eu_data.iloc[-1]['BB_upper'])
+                eu_df = eu_data.copy()
+                eu_close_s = eu_df['close'].squeeze()
+                eu_df['RSI'] = ta.momentum.rsi(eu_close_s, window=14)
+                indicator_bb = ta.volatility.BollingerBands(close=eu_close_s, window=20, window_dev=2)
+                eu_df['BB_lower'] = indicator_bb.bollinger_lband()
+                eu_df['BB_upper'] = indicator_bb.bollinger_hband()
+
+                # Closed candle confirmation (iloc[-2])
+                eu_c = eu_df.iloc[-2]
+                eu_close, eu_rsi, bb_low, bb_up = float(eu_c['close']), float(eu_c['RSI']), float(eu_c['BB_lower']), float(eu_c['BB_upper'])
                 action = None
                 if eu_rsi < 25 and eu_close <= bb_low: action = "CALL 🟢"
                 elif eu_rsi > 75 and eu_close >= bb_up: action = "PUT 🔴"
                 if action:
                     entry_dt = bd_now + timedelta(minutes=1); expiry_dt = bd_now + timedelta(minutes=2)
-                    active_trade_binary = {"time": bd_now.strftime("%I:%M %p"), "asset": "EUR/USD", "type": "BINARY", "action": action, "entry_time_full": entry_dt.strftime("%Y-%m-%d %H:%M:%S"), "expiry_time_full": expiry_dt.strftime("%Y-%m-%d %H:%M:%S"), "time_display": f"{entry_dt.strftime('%H:%M')} - {expiry_dt.strftime('%H:%M')}", "entry_price": None, "status": "Waiting for Entry ⏳", "result": "Pending"}
+                    active_trade_binary = {
+                        "time": bd_now.strftime("%I:%M %p"), "asset": "EUR/USD", "type": "BINARY",
+                        "action": action, "entry_time_full": entry_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                        "expiry_time_full": expiry_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                        "time_display": f"{entry_dt.strftime('%H:%M')} - {expiry_dt.strftime('%H:%M')}",
+                        "entry_price": None, "status": "Waiting for Entry ⏳", "result": "Pending"
+                    }
                     send_telegram_alert(f"🚨 *NEW BINARY SIGNAL*\n📉 *Asset:* EUR/USD\n🔵 *Action:* {action}")
             
-            if active_trade_binary: binary_signal.update({"action": active_trade_binary['action'], "timeframe": active_trade_binary['time_display'], "status": active_trade_binary['status'], "message": "অ্যাডভান্স সিগন্যাল! এন্ট্রির জন্য প্রস্তুত হোন।" if active_trade_binary.get('entry_price') is None else "ট্রেড বর্তমানে রানিং..."})
+            if active_trade_binary:
+                binary_signal.update({
+                    "action": active_trade_binary['action'],
+                    "timeframe": active_trade_binary['time_display'],
+                    "status": active_trade_binary['status'],
+                    "message": "অ্যাডভান্স সিগন্যাল! এন্ট্রির জন্য প্রস্তুত হোন।" if active_trade_binary.get('entry_price') is None else "ট্রেড বর্তমানে রানিং..."
+                })
     except Exception as e: pass
 
     state.update({'active_trade_forex': active_trade_forex, 'active_trade_binary': active_trade_binary, 'trade_history': trade_history[:10]})
