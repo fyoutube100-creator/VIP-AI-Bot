@@ -22,7 +22,7 @@ VIP_USERS = {
     "bear_hunter": "hunter2026", "smart_money": "smc2026", "profit_maker": "profit#100",
     "signal_boss": "boss@2026", "alpha_trader": "alpha!fx", "pip_catcher": "catch100",
     "whale_alert": "whale999", "Jahidul_Islam": "@Jahid1234#", "free": "free",
-    "free1": "free1
+    "free1": "free1",
 }
 
 # 🚀 FIREBASE CLOUD DATABASE SETUP (Permanent Storage)
