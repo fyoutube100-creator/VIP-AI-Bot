@@ -2,4 +2,3 @@ Flask
 yfinance
 ta
 gunicorn
-git+https://github.com/StreamAlpha/tvdatafeed.git
