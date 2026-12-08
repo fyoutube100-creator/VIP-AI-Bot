@@ -556,7 +556,19 @@ def background_market_scanner():
         time.sleep(60)
 
 threading.Thread(target=background_market_scanner, daemon=True).start()
+@app.route('/ping')
+def ping():
+    return "OK", 200
 
+def keep_alive_pinger():
+    while True:
+        time.sleep(600) # প্রতি ১০ মিনিট পরপর
+        try:
+            urllib.request.urlopen("https://vip-ai-bot.onrender.com/ping", timeout=10)
+        except Exception:
+            pass
+
+threading.Thread(target=keep_alive_pinger, daemon=True).start()
 @app.route('/api/get_signal')
 def get_signal(): return jsonify(run_market_analysis())
 
