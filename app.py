@@ -1,5 +1,5 @@
 from flask import Flask, jsonify, send_from_directory, request
-from tvDatafeed import TvDatafeed, Interval
+import yfinance as yf
 import ta
 import pandas as pd
 import os
@@ -57,15 +57,6 @@ def load_state():
     if "trade_history" not in data: data["trade_history"] = []
     return data
 def save_state(state): save_firebase('state', state)
-
-# 🚀 Lazy Load TradingView API
-tv_instance = None
-def get_tv():
-    global tv_instance
-    if tv_instance is None:
-        try: tv_instance = TvDatafeed()
-        except Exception as e: print("TradingView Init Error:", e)
-    return tv_instance
 
 # Smart Cache (M5/M1: 60s, H1: 30 mins to prevent rate limits)
 market_cache = {
@@ -239,8 +230,8 @@ def login_api():
             save_devices(devices)
             msg = f"🚨 *New Device Login Attempt!*\n\n👤 *User:* `{username}`\n📱 *Device:* `{device_name}`\n\n✅ *Approve below:*\n[👉 APPROVE DEVICE NOW](https://vip-ai-bot.onrender.com/api/approve/{device_id})"
             send_telegram_alert(msg)
-        return jsonify({"status": "pending", "message": "আপনার ডিভাইসটি এডমিনের এপ্রুভালের জন্য অপেক্ষমান রয়েছে।"})
-    return jsonify({"status": "error", "message": "ভুল আইডি বা পাসওয়ার্ড!"})
+        return jsonify({"status": "pending", "message": "আপনার ডিভাইসটি এডমিনের এপ্রুভালের জন্য অপেক্ষমান রয়েছে।"})
+    return jsonify({"status": "error", "message": "ভুল আইডি বা পাসওয়ার্ড!"})
 
 @app.route('/api/approve/<device_id>')
 def approve_device(device_id):
@@ -259,16 +250,23 @@ def check_auth():
     if not any(d.get('username') == username and d.get('status') == 'approved' for d in devices.values()): return jsonify({"status": "unauthorized"})
     return jsonify({"status": "success"})
 
+def clean_yf_df(df):
+    if df is None or df.empty:
+        return None
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = [c[0].lower() for c in df.columns]
+    else:
+        df.columns = [c.lower() for c in df.columns]
+    return df
+
 @app.route('/api/sync_price', methods=['POST'])
 def sync_price():
     try:
         tv_price = float(request.get_json().get('tv_price'))
-        t = get_tv()
-        if t:
-            spot = t.get_hist(symbol='XAUUSD', exchange='OANDA', interval=Interval.in_1_minute, n_bars=10)
-            if spot is not None and not spot.empty:
-                with open("offset.txt", "w") as f: f.write(str(float(spot['close'].iloc[-1]) - tv_price))
-                return jsonify({"status": "success", "message": "Synced!"})
+        spot = clean_yf_df(yf.download('GC=F', period='1d', interval='1m', progress=False))
+        if spot is not None and not spot.empty:
+            with open("offset.txt", "w") as f: f.write(str(float(spot['close'].iloc[-1]) - tv_price))
+            return jsonify({"status": "success", "message": "Synced!"})
         return jsonify({"status": "error", "message": "Failed."})
     except Exception as e: return jsonify({"status": "error", "message": str(e)})
 
@@ -308,14 +306,11 @@ def get_user_data():
 def fetch_tradingview_data():
     global market_cache
     now_ts = time.time()
-    t = get_tv()
-    if not t:
-        return market_cache["spot_m5"], market_cache["spot_h1"], market_cache["eu_m1"]
 
     # Fetch H1 every 30 minutes (1800s) for Macro Trend
     if now_ts - market_cache["time_h1"] >= 1800 or market_cache["spot_h1"] is None:
         try:
-            spot_h1 = t.get_hist(symbol='XAUUSD', exchange='OANDA', interval=Interval.in_1_hour, n_bars=220)
+            spot_h1 = clean_yf_df(yf.download('GC=F', period='15d', interval='1h', progress=False))
             if spot_h1 is not None and not spot_h1.empty:
                 market_cache["spot_h1"] = spot_h1
                 market_cache["time_h1"] = now_ts
@@ -324,8 +319,8 @@ def fetch_tradingview_data():
     # Fetch M5 (Gold) & M1 (EURUSD) every 60 seconds
     if now_ts - market_cache["time_m5"] >= 60 or market_cache["spot_m5"] is None:
         try:
-            spot_m5 = t.get_hist(symbol='XAUUSD', exchange='OANDA', interval=Interval.in_5_minute, n_bars=220)
-            eu_m1 = t.get_hist(symbol='EURUSD', exchange='OANDA', interval=Interval.in_1_minute, n_bars=100)
+            spot_m5 = clean_yf_df(yf.download('GC=F', period='5d', interval='5m', progress=False))
+            eu_m1 = clean_yf_df(yf.download('EURUSD=X', period='1d', interval='1m', progress=False))
             if spot_m5 is not None and not spot_m5.empty:
                 market_cache["spot_m5"] = spot_m5
             if eu_m1 is not None and not eu_m1.empty:
@@ -334,6 +329,7 @@ def fetch_tradingview_data():
         except: pass
 
     return market_cache["spot_m5"], market_cache["spot_h1"], market_cache["eu_m1"]
+
 analysis_lock = threading.Lock()
 
 def run_market_analysis():
