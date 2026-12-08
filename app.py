@@ -58,6 +58,15 @@ def load_state():
     return data
 def save_state(state): save_firebase('state', state)
 
+# 🚀 Permanent Gold Price Offset (GC=F vs XAUUSD Spot)
+def load_price_offset():
+    data = load_firebase('price_settings', {"gold_offset": 0.0})
+    try: return float(data.get("gold_offset", 0.0))
+    except: return 0.0
+
+def save_price_offset(offset_val):
+    save_firebase('price_settings', {"gold_offset": round(float(offset_val), 2)})
+
 # Smart Cache (M5/M1: 60s, H1: 30 mins to prevent rate limits)
 market_cache = {
     "time_m5": 0, "spot_m5": None, "eu_m1": None,
@@ -78,6 +87,15 @@ def send_telegram_alert(msg):
             )
             urllib.request.urlopen(req, timeout=10)
         except Exception as e: pass
+
+def clean_yf_df(df):
+    if df is None or df.empty:
+        return None
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = [c[0].lower() for c in df.columns]
+    else:
+        df.columns = [c.lower() for c in df.columns]
+    return df
 
 def hourly_profit_updater():
     while True:
@@ -171,6 +189,22 @@ def telegram_polling():
                             else:
                                 send_telegram_alert(f"❌ *Invalid Field!*\nUse: `balance`, `deposit`, `profit`, `total_profit`, `withdraw`")
                     
+                    elif text.startswith('/sync '):
+                        parts = text.split()
+                        if len(parts) == 2:
+                            try:
+                                tv_price = float(parts[1])
+                                spot = clean_yf_df(yf.download('GC=F', period='1d', interval='1m', progress=False))
+                                if spot is not None and not spot.empty:
+                                    yf_price = float(spot['close'].iloc[-1])
+                                    offset = round(yf_price - tv_price, 2)
+                                    save_price_offset(offset)
+                                    send_telegram_alert(f"✅ *GOLD Price Synced!*\n📊 *Futures (GC=F):* `{yf_price:.2f}`\n🎯 *Spot (XAUUSD):* `{tv_price:.2f}`\n⚖️ *Saved Offset:* `{offset:+.2f}`\n\nএখন থেকে সব নতুন সিগন্যাল Spot প্রাইস অনুযায়ী আসবে।")
+                                else:
+                                    send_telegram_alert("❌ *Sync Failed:* Could not fetch live GC=F price.")
+                            except ValueError:
+                                send_telegram_alert("❌ *Error:* ব্যবহার করুন `/sync 3776.50`")
+
                     elif text == '/users':
                         devices = load_devices()
                         active_users = set()
@@ -250,23 +284,15 @@ def check_auth():
     if not any(d.get('username') == username and d.get('status') == 'approved' for d in devices.values()): return jsonify({"status": "unauthorized"})
     return jsonify({"status": "success"})
 
-def clean_yf_df(df):
-    if df is None or df.empty:
-        return None
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = [c[0].lower() for c in df.columns]
-    else:
-        df.columns = [c.lower() for c in df.columns]
-    return df
-
 @app.route('/api/sync_price', methods=['POST'])
 def sync_price():
     try:
         tv_price = float(request.get_json().get('tv_price'))
         spot = clean_yf_df(yf.download('GC=F', period='1d', interval='1m', progress=False))
         if spot is not None and not spot.empty:
-            with open("offset.txt", "w") as f: f.write(str(float(spot['close'].iloc[-1]) - tv_price))
-            return jsonify({"status": "success", "message": "Synced!"})
+            offset = round(float(spot['close'].iloc[-1]) - tv_price, 2)
+            save_price_offset(offset)
+            return jsonify({"status": "success", "message": f"Synced! Offset: {offset:+.2f}"})
         return jsonify({"status": "error", "message": "Failed."})
     except Exception as e: return jsonify({"status": "error", "message": str(e)})
 
@@ -352,7 +378,7 @@ def run_market_analysis():
             spot_m5, spot_h1, eu_data = fetch_tradingview_data()
             forex_closed_now = False 
 
-            # ================= FOREX: GOLD (XAUUSD) BALANCED H1 + M5 ENGINE =================
+            # ================= FOREX: GOLD (XAUUSD) STRICT H1 + M5 + BODY ENGINE =================
             if spot_m5 is not None and not spot_m5.empty and len(spot_m5) >= 60:
                 df = spot_m5.copy()
                 close_s = df['close'].squeeze()
@@ -365,9 +391,12 @@ def run_market_analysis():
                 df['ADX'] = ta.trend.adx(high_s, low_s, close_s, window=14)
                 df['ATR'] = ta.volatility.average_true_range(high_s, low_s, close_s, window=14)
 
-                live_price = float(df.iloc[-1]['close'])
+                # Apply Permanent Spot Price Offset
+                gold_offset = load_price_offset()
+                raw_live_price = float(df.iloc[-1]['close'])
+                live_price = round(raw_live_price - gold_offset, 2)
 
-                # Check Active Trade Result on Live Price
+                # Check Active Trade Result on Adjusted Spot Price
                 if active_trade_forex:
                     if active_trade_forex['action'] == 'BUY 🟢':
                         if live_price >= active_trade_forex['tp1_val']: 
@@ -388,7 +417,7 @@ def run_market_analysis():
                             send_telegram_alert(f"❌ *FOREX RESULT: LOSS*\n📈 *Asset:* GOLD\n🎯 *Action:* SELL")
                             trade_history.insert(0, active_trade_forex); active_trade_forex = None; forex_closed_now = True
 
-                # New Signal Check using Closed Candle (iloc[-2]) + Balanced H1 Trend + ADX
+                # New Signal Check: Closed Candle (iloc[-2]) + Candle Body Check + H1 Trend + Strict ADX
                 if active_trade_forex is None and not forex_closed_now:
                     # 1. H1 Macro Trend Filter (Price vs EMA 50)
                     h1_trend = "NEUTRAL"
@@ -401,31 +430,37 @@ def run_market_analysis():
                         elif h1_price < h1_ema50:
                             h1_trend = "DOWN"
 
-                    # 2. Closed M5 Candle Confirmation (iloc[-2])
+                    # 2. Closed M5 Candle Confirmation (iloc[-2]) & Strong Body Filter
                     c = df.iloc[-2]
                     c_close = float(c['close'])
                     c_open = float(c['open'])
+                    c_high = float(c['high'])
+                    c_low = float(c['low'])
+                    candle_range = c_high - c_low
+                    body_size = abs(c_close - c_open)
+                    strong_body = (candle_range > 0) and ((body_size / candle_range) >= 0.45)
+
                     ema20, ema50 = float(c['EMA_20']), float(c['EMA_50'])
                     rsi, adx, atr = float(c['RSI']), float(c['ADX']), float(c['ATR'])
 
-                    # 3. Balanced 24-Hour ADX Threshold
+                    # 3. Stricter 24-Hour ADX Threshold (London/NY: 22, Off-peak: 26)
                     bd_hour_float = bd_now.hour + (bd_now.minute / 60.0)
-                    min_adx = 20.0 if (13.0 <= bd_hour_float <= 23.5) else 24.0
+                    min_adx = 22.0 if (13.0 <= bd_hour_float <= 23.5) else 26.0
 
                     # 4. Dynamic ATR TP/SL
                     sl_dist = round(max(3.0, min(atr * 1.5, 6.0)), 2)
                     tp1_dist = round(max(3.0, min(atr * 1.5, 6.0)), 2)
                     tp2_dist = round(max(4.5, min(atr * 2.5, 9.0)), 2)
 
-                    if adx >= min_adx:
+                    if adx >= min_adx and strong_body:
                         # Bullish Confirmation
                         if (h1_trend == "UP" and c_close > c_open and
                             c_close > ema20 and ema20 > ema50 and
-                            48 < rsi < 70):
+                            50 < rsi < 68):
                             active_trade_forex = {
                                 "time": bd_now.strftime("%I:%M %p"), "asset": "GOLD (XAUUSD)", "type": "FOREX",
                                 "action": "BUY 🟢", "entry": live_price,
-                                "tp1_val": live_price + tp1_dist, "tp2_val": live_price + tp2_dist, "sl_val": live_price - sl_dist,
+                                "tp1_val": round(live_price + tp1_dist, 2), "tp2_val": round(live_price + tp2_dist, 2), "sl_val": round(live_price - sl_dist, 2),
                                 "result": "Running ⏳"
                             }
                             send_telegram_alert(f"🚨 *NEW FOREX SIGNAL (M5+H1)*\n📈 *Asset:* GOLD\n🟢 *Action:* BUY\n🎯 *Entry:* {live_price:.2f}\n✅ *TP1:* {live_price + tp1_dist:.2f}\n🛑 *SL:* {live_price - sl_dist:.2f}")
@@ -433,11 +468,11 @@ def run_market_analysis():
                         # Bearish Confirmation
                         elif (h1_trend == "DOWN" and c_close < c_open and
                               c_close < ema20 and ema20 < ema50 and
-                              30 < rsi < 52):
+                              32 < rsi < 50):
                             active_trade_forex = {
                                 "time": bd_now.strftime("%I:%M %p"), "asset": "GOLD (XAUUSD)", "type": "FOREX",
                                 "action": "SELL 🔴", "entry": live_price,
-                                "tp1_val": live_price - tp1_dist, "tp2_val": live_price - tp2_dist, "sl_val": live_price + sl_dist,
+                                "tp1_val": round(live_price - tp1_dist, 2), "tp2_val": round(live_price - tp2_dist, 2), "sl_val": round(live_price + sl_dist, 2),
                                 "result": "Running ⏳"
                             }
                             send_telegram_alert(f"🚨 *NEW FOREX SIGNAL (M5+H1)*\n📈 *Asset:* GOLD\n🔴 *Action:* SELL\n🎯 *Entry:* {live_price:.2f}\n✅ *TP1:* {live_price - tp1_dist:.2f}\n🛑 *SL:* {live_price + sl_dist:.2f}")
